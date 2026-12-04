@@ -157,9 +157,16 @@ export default function Dashboard() {
         setError(body.error || 'Sync fehlgeschlagen.')
         return
       }
+      // 207 = some connections synced, others failed. res.ok is true then, so surface the failures explicitly.
+      const body = await res.json().catch(() => ({}))
+      const failed = ((body.results || []) as { ok: boolean; label: string; error?: string }[]).filter((r) => !r.ok)
       await load()
       await loadAccount()
       await loadHoldings()
+      // After load(), which clears the error banner.
+      if (failed.length > 0) {
+        setError(`Sync fehlgeschlagen: ${failed.map((r) => `${r.label}: ${r.error || 'unbekannter Fehler'}`).join(' · ')}`)
+      }
     } finally {
       setSyncing(false)
     }

@@ -143,14 +143,52 @@ async function fetchHistoryPositions(creds: Credentials): Promise<BitunixHistory
   return all
 }
 
-export async function syncBitunixConnection(connection: Connection): Promise<ConnectionSyncResult> {
+function credentialsFor(connection: Pick<Connection, 'label' | 'apiKeyEnc' | 'apiSecretEnc'>): Credentials {
   if (!connection.apiKeyEnc || !connection.apiSecretEnc) {
     throw new Error(`Connection "${connection.label}" has no API key/secret configured`)
   }
-  const creds: Credentials = {
-    apiKey: decryptSecret(connection.apiKeyEnc),
-    secret: decryptSecret(connection.apiSecretEnc)
+  return { apiKey: decryptSecret(connection.apiKeyEnc), secret: decryptSecret(connection.apiSecretEnc) }
+}
+
+export const bitunixTradeExternalId = (connectionId: string, positionId: string) => `${connectionId}-bitunix-${positionId}`
+
+export interface BitunixLivePosition {
+  unrealizedPnl: number
+  roePct: number | null
+  leverage: number | null
+  liquidationPrice: number | null
+  margin: number | null
+  fundingFee: number
+}
+
+/**
+ * Live values for every open position, keyed by the trade's externalId — the persisted values go
+ * stale between syncs (PnL moves with the price), so /api/trades overlays these, mirroring what it
+ * does for Hyperliquid wallets.
+ */
+export async function fetchBitunixLivePositions(
+  connection: Pick<Connection, 'id' | 'label' | 'apiKeyEnc' | 'apiSecretEnc'>
+): Promise<Map<string, BitunixLivePosition>> {
+  const positions = await signedGet<BitunixOpenPosition[]>(credentialsFor(connection), '/api/v1/futures/position/get_pending_positions')
+  const byId = new Map<string, BitunixLivePosition>()
+  for (const p of positions || []) {
+    const unrealizedPnl = num(p.unrealizedPNL)
+    const margin = num(p.margin)
+    const liq = num(p.liqPrice)
+    byId.set(bitunixTradeExternalId(connection.id, p.positionId), {
+      unrealizedPnl,
+      roePct: margin > 0 ? (unrealizedPnl / margin) * 100 : null,
+      leverage: Number(p.leverage) || null,
+      liquidationPrice: liq > 0 ? liq : null,
+      margin: margin || null,
+      fundingFee: -num(p.funding)
+    })
   }
+  return byId
+}
+
+export async function syncBitunixConnection(connection: Connection): Promise<ConnectionSyncResult> {
+  const creds = credentialsFor(connection)
 
   const [accounts, openPositions, history] = await Promise.all([
     fetchAccounts(creds),
@@ -171,7 +209,7 @@ export async function syncBitunixConnection(connection: Connection): Promise<Con
     const entryPrice = num(p.entryPrice)
     const fee = Math.abs(num(p.fee))
     return {
-      externalId: `${connection.id}-bitunix-${p.positionId}`,
+      externalId: bitunixTradeExternalId(connection.id, p.positionId),
       wallet: '',
       coin: coinOf(p.symbol),
       side: p.side === 'SHORT' ? 'short' : 'long',
@@ -199,7 +237,7 @@ export async function syncBitunixConnection(connection: Connection): Promise<Con
     const fee = Math.abs(num(p.fee))
     const liq = num(p.liqPrice)
     return {
-      externalId: `${connection.id}-bitunix-${p.positionId}`,
+      externalId: bitunixTradeExternalId(connection.id, p.positionId),
       wallet: '',
       coin: coinOf(p.symbol),
       side: p.side === 'SHORT' ? 'short' : 'long',

@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { Query } from 'node-appwrite'
 import { databases, DATABASE_ID, TRADES_COLLECTION_ID, SYNC_STATE_COLLECTION_ID, CONNECTIONS_COLLECTION_ID } from '../../lib/appwriteServer'
 import { fetchAllDexMids, fetchAllDexPositions } from '../../lib/hyperliquid'
+import { BITUNIX_EXCHANGE_ID, fetchBitunixLivePositions, type BitunixLivePosition } from '../../lib/providers/bitunix'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const auth = req.cookies?.trading_auth
@@ -88,6 +89,38 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (!info) continue
         t.realizedPnl = t.pnl
         if (info.unrealizedPnl != null) t.pnl = info.unrealizedPnl
+        t.roe = info.roePct
+        t.leverage = info.leverage
+        t.liquidationPrice = info.liquidationPrice
+        t.margin = info.margin
+        t.fundingFee = info.fundingFee
+      }
+
+      // Bitunix positions: same overlay, fetched with the connection's API key.
+      const bitunixConnections = connectionsResult.documents.filter(
+        (c) => c.exchangeId === BITUNIX_EXCHANGE_ID && openTrades.some((t) => t.connectionId === c.$id)
+      )
+      const bitunixLive = new Map<string, BitunixLivePosition>()
+      await Promise.all(
+        bitunixConnections.map(async (c) => {
+          try {
+            const live = await fetchBitunixLivePositions({
+              id: c.$id,
+              label: c.label,
+              apiKeyEnc: c.apiKeyEnc || '',
+              apiSecretEnc: c.apiSecretEnc || ''
+            })
+            live.forEach((v, k) => bitunixLive.set(k, v))
+          } catch (err) {
+            console.error(`failed to fetch live Bitunix positions for ${c.label}`, err)
+          }
+        })
+      )
+      for (const t of openTrades) {
+        const info = bitunixLive.get(t.externalId)
+        if (!info) continue
+        t.realizedPnl = t.pnl
+        t.pnl = info.unrealizedPnl
         t.roe = info.roePct
         t.leverage = info.leverage
         t.liquidationPrice = info.liquidationPrice
