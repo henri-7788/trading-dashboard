@@ -12,6 +12,7 @@ import {
 import { upsert, docIdFor, dedupeByExternalId } from '../../lib/upsert'
 import { syncHyperliquidConnection } from '../../lib/providers/hyperliquid'
 import { syncCcxtConnection } from '../../lib/providers/ccxt'
+import { syncBitunixConnection, BITUNIX_EXCHANGE_ID } from '../../lib/providers/bitunix'
 import type { Connection, ConnectionSyncResult } from '../../lib/providers/types'
 
 function toConnection(d: any): Connection {
@@ -57,7 +58,11 @@ async function syncConnectionHoldings(connection: Connection, result: Connection
 
 async function syncOneConnection(connection: Connection) {
   const result =
-    connection.type === 'hyperliquid' ? await syncHyperliquidConnection(connection) : await syncCcxtConnection(connection)
+    connection.type === 'hyperliquid'
+      ? await syncHyperliquidConnection(connection)
+      : connection.exchangeId === BITUNIX_EXCHANGE_ID
+        ? await syncBitunixConnection(connection)
+        : await syncCcxtConnection(connection)
 
   const trades = dedupeByExternalId(result.trades)
   const transactions = dedupeByExternalId(result.transactions)

@@ -1,12 +1,16 @@
 import ccxt, { Exchange } from 'ccxt'
 import { decryptSecret } from '../crypto'
 import type { Connection, ConnectionSyncResult, HoldingSnapshot, TransactionRecord } from './types'
+import { BITUNIX_EXCHANGE_ID } from './bitunix'
 
-/** Every exchange id ccxt can talk to — the full "add any exchange" list for Settings. */
-export const SUPPORTED_EXCHANGES: string[] = ccxt.exchanges.slice().sort()
+/**
+ * Every exchange id ccxt can talk to — the full "add any exchange" list for Settings — plus
+ * exchanges ccxt lacks that have a hand-written provider (Bitunix).
+ */
+export const SUPPORTED_EXCHANGES: string[] = [...ccxt.exchanges, BITUNIX_EXCHANGE_ID].sort()
 
 export function isSupportedExchange(id: string): boolean {
-  return Object.prototype.hasOwnProperty.call(ccxt, id)
+  return id === BITUNIX_EXCHANGE_ID || Object.prototype.hasOwnProperty.call(ccxt, id)
 }
 
 function buildExchange(connection: Connection) {
